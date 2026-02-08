@@ -1,0 +1,132 @@
+// Elements
+const localVideo = document.getElementById('localVideo');
+const remoteVideo = document.getElementById('remoteVideo');
+const captions = document.getElementById('captions');
+const roomIdInput = document.getElementById('roomId');
+const joinCallBtn = document.getElementById('joinCall');
+const endCallBtn = document.getElementById('endCall');
+const toggleVoiceBtn = document.getElementById('toggleVoice');
+const toggleSignBtn = document.getElementById('toggleSign');
+
+// PeerJS for video calling
+let peer;
+let call;
+let localStream;
+
+// Join Call
+joinCallBtn.addEventListener('click', async () => {
+    const roomId = roomIdInput.value.trim();
+    if (!roomId) {
+        alert('Enter a Room ID!');
+        return;
+    }
+
+    try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        localVideo.srcObject = localStream;
+
+        peer = new Peer(roomId, { host: 'peerjs.com', port: 443, path: '/' });
+
+        peer.on('open', (id) => {
+            console.log('Connected with ID:', id);
+            joinCallBtn.disabled = true;
+            endCallBtn.disabled = false;
+        });
+
+        peer.on('call', (incomingCall) => {
+            call = incomingCall;
+            call.answer(localStream);
+            call.on('stream', (remoteStream) => {
+                remoteVideo.srcObject = remoteStream;
+            });
+        });
+    } catch (error) {
+        console.error('Error joining call:', error);
+        alert('Error accessing camera/microphone.');
+    }
+});
+
+// End Call
+endCallBtn.addEventListener('click', () => {
+    if (call) call.close();
+    if (peer) peer.destroy();
+    if (localStream) localStream.getTracks().forEach(track => track.stop());
+    localVideo.srcObject = null;
+    remoteVideo.srcObject = null;
+    joinCallBtn.disabled = false;
+    endCallBtn.disabled = true;
+});
+
+// Voice-to-Text
+let recognition;
+toggleVoiceBtn.addEventListener('click', () => {
+    if (!recognition) {
+        recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        recognition.onresult = (event) => {
+            const transcript = event.results[event.results.length - 1][0].transcript;
+            captions.textContent += transcript + ' ';
+        };
+        recognition.onend = () => {
+            if (recognition) recognition.start();
+        };
+        recognition.start();
+        toggleVoiceBtn.textContent = 'Stop Voice-to-Text';
+    } else {
+        recognition.stop();
+        recognition = null;
+        toggleVoiceBtn.textContent = 'Toggle Voice-to-Text';
+    }
+});
+
+// Sign Language to Text
+const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${file}`
+});
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+
+let signCamera;
+let signVideo;
+hands.onResults((results) => {
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const landmarks = results.multiHandLandmarks[0];
+        const thumbTip = landmarks[4];
+        const indexTip = landmarks[8];
+        const distance = Math.sqrt((thumbTip.x - indexTip.x)**2 + (thumbTip.y - indexTip.y)**2);
+        if (distance > 0.15) {
+            captions.textContent += 'Hello ';
+        }
+    }
+});
+
+toggleSignBtn.addEventListener('click', async () => {
+    if (!signCamera) {
+        try {
+            signCamera = await navigator.mediaDevices.getUserMedia({ video: true });
+            signVideo = document.createElement('video');
+            signVideo.srcObject = signCamera;
+            signVideo.style.display = 'none';
+            document.body.appendChild(signVideo);
+            signVideo.play();
+
+            setInterval(() => {
+                hands.send({ image: signVideo });
+            }, 500);
+            toggleSignBtn.textContent = 'Stop Sign-to-Text';
+        } catch (error) {
+            console.error('Error accessing camera for sign:', error);
+            alert('Error accessing camera.');
+        }
+    } else {
+        signCamera.getTracks().forEach(track => track.stop());
+        signCamera = null;
+        if (signVideo) signVideo.remove();
+        toggleSignBtn.textContent = 'Toggle Sign-to-Text';
+    }
+});
